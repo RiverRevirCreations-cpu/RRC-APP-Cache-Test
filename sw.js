@@ -7,22 +7,40 @@ const CACHE_PREFIX = 'rrc-shell-cache-test-';
 const BASE_PATH = '/RRC-APP-Cache-Test/';
 const SHELL = [BASE_PATH, BASE_PATH + 'index.html'];
 
+async function removeOlderTestCaches() {
+  const keys = await caches.keys();
+  const obsolete = keys.filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE);
+  const results = await Promise.all(obsolete.map((key) => caches.delete(key)));
+  return obsolete.filter((key, index) => results[index]);
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));
   self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE)
-          .map((key) => caches.delete(key))
-      )
-    )
-  );
+  event.waitUntil(removeOlderTestCaches());
   self.clients.claim();
+});
+
+// Allows the isolated test page to repeat the cleanup check without requiring
+// a service-worker update. The same prefix-limited function runs on activation.
+self.addEventListener('message', (event) => {
+  if (!event.data || event.data.type !== 'RUN_TEST_CLEANUP') return;
+  event.waitUntil(
+    removeOlderTestCaches()
+      .then((removed) => {
+        if (event.ports && event.ports[0]) {
+          event.ports[0].postMessage({ ok: true, removed });
+        }
+      })
+      .catch((error) => {
+        if (event.ports && event.ports[0]) {
+          event.ports[0].postMessage({ ok: false, error: error.message });
+        }
+      })
+  );
 });
 
 self.addEventListener('fetch', (event) => {
