@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#172554">
+  <title>RRC Cache Isolation Test</title>
+  <style>
+    :root { color-scheme: light; font-family: Arial, sans-serif; }
+    body { margin: 0; padding: 28px 18px; background: #f3f6fb; color: #172033; }
+    main { max-width: 760px; margin: 0 auto; padding: 24px; background: white; border: 1px solid #dbe3ef; border-radius: 14px; }
+    h1 { margin-top: 0; font-size: 1.55rem; }
+    .notice { padding: 12px 14px; border-radius: 9px; background: #eef5ff; }
+    button { padding: 10px 14px; border: 0; border-radius: 8px; background: #1d4ed8; color: white; cursor: pointer; }
+    li { margin: 8px 0; overflow-wrap: anywhere; }
+    code { background: #f1f5f9; padding: 2px 5px; border-radius: 4px; }
+    #status { font-weight: 600; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>RRC Cache Isolation Test</h1>
+    <p class="notice"><strong>Isolated test only.</strong> This page uses the
+      <code>rrc-shell-cache-test-</code> cache prefix. It is designed not to
+      delete <code>rrc-shell-v22</code> or any <code>rrc-management-</code> cache.</p>
+
+    <p>Service worker: <span id="status">Checking…</span></p>
+    <button id="refresh" type="button">Refresh Cache Storage List</button>
+    <h2>Cache Storage on this GitHub Pages origin</h2>
+    <p>These cache names are shared across GitHub Pages projects on this origin.
+      This test page only reads and displays the names.</p>
+    <ul id="cache-list"><li>Loading…</li></ul>
+    <p><strong>Important:</strong> Do not clear site data or manually delete caches
+      during this test.</p>
+  </main>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const listEl = document.getElementById('cache-list');
+
+    async function showCaches() {
+      const names = await caches.keys();
+      listEl.replaceChildren();
+
+      if (!names.length) {
+        const li = document.createElement('li');
+        li.textContent = 'No Cache Storage entries found.';
+        listEl.appendChild(li);
+        return;
+      }
+
+      names.sort().forEach((name) => {
+        const li = document.createElement('li');
+        li.textContent = name;
+        listEl.appendChild(li);
+      });
+    }
+
+    document.getElementById('refresh').addEventListener('click', showCaches);
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js')
+        .then((registration) => {
+          statusEl.textContent = 'Registered. Scope: ' + registration.scope;
+          return navigator.serviceWorker.ready;
+        })
+        .then(showCaches)
+        .catch((error) => {
+          statusEl.textContent = 'Registration failed: ' + error.message;
+          showCaches();
+        });
+    } else {
+      statusEl.textContent = 'Service workers are not supported in this browser.';
+      showCaches();
+    }
+  </script>
+</body>
+</html>
