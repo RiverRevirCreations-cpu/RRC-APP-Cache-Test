@@ -31,7 +31,7 @@
     <button id="refresh" type="button">Refresh Cache Storage List</button>
     <h2>Cache Storage on this GitHub Pages origin</h2>
     <p>Cache names are shared across GitHub Pages projects on this origin.
-      This test only creates two uniquely named test caches and reads the list.</p>
+      This test creates uniquely named test caches and reads the list. It does not clear site data.</p>
     <ul id="cache-list"><li>Loading…</li></ul>
     <p><strong>Important:</strong> Do not clear site data or manually delete caches
       during this test.</p>
@@ -44,13 +44,27 @@
     const MANAGEMENT_SENTINEL = 'rrc-management-shell-cache-isolation-sentinel';
     const OLD_TEST_CACHE = 'rrc-shell-cache-test-old';
     const CURRENT_TEST_CACHE = 'rrc-shell-cache-test-v1';
+    const PRODUCTION_CACHE = 'rrc-shell-v22';
 
-    async function seedSentinels() {
+    async function seedTestFixtures() {
       const marker = new Request(location.origin + '/RRC-APP-Cache-Test/cache-isolation-marker.txt');
       const managementCache = await caches.open(MANAGEMENT_SENTINEL);
       await managementCache.put(marker, new Response('Management cache preservation sentinel.'));
       const oldTestCache = await caches.open(OLD_TEST_CACHE);
-      await oldTestCache.put(marker, new Response('Older test cache should be removed.'));
+      await oldTestCache.put(marker, new Response('Older test cache should be removed by the isolated worker.'));
+    }
+
+    async function requestWorkerCleanup(worker) {
+      if (!worker) throw new Error('No active test service worker is available.');
+      return new Promise((resolve, reject) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = (event) => {
+          channel.port1.close();
+          if (event.data && event.data.ok) resolve(event.data);
+          else reject(new Error((event.data && event.data.error) || 'Worker cleanup test failed.'));
+        };
+        worker.postMessage({ type: 'RUN_TEST_CLEANUP' }, [channel.port2]);
+      });
     }
 
     async function showCaches() {
@@ -73,7 +87,7 @@
         [!names.includes(OLD_TEST_CACHE), 'Older test cache removed'],
         [names.includes(MANAGEMENT_SENTINEL), 'Management-style sentinel preserved'],
         [names.includes(CURRENT_TEST_CACHE), 'Current test cache created'],
-        [!names.some((name) => name === 'rrc-shell-v22'), 'Production RRC-APP cache not deleted']
+        [names.includes(PRODUCTION_CACHE), 'Production RRC-APP cache preserved']
       ];
       checks.forEach(([passed, label]) => {
         const li = document.createElement('li');
@@ -85,16 +99,38 @@
     document.getElementById('refresh').addEventListener('click', showCaches);
 
     async function start() {
-      if (!('serviceWorker' in navigator)) {
-        statusEl.textContent = 'Service workers are not supported in this browser.';
+      if (!('serviceWorker' in navigator) || !('caches' in window)) {
+        statusEl.textContent = 'Service workers or Cache Storage are not supported in this browser.';
         await showCaches();
         return;
       }
 
-      await seedSentinels();
       const registration = await navigator.serviceWorker.register('./sw.js');
-      statusEl.textContent = 'Registered. Scope: ' + registration.scope;
+      await registration.update();
+
+      if (registration.installing) {
+        await new Promise((resolve, reject) => {
+          const installing = registration.installing;
+          const onStateChange = () => {
+            if (installing.state === 'activated') {
+              installing.removeEventListener('statechange', onStateChange);
+              resolve();
+            } else if (installing.state === 'redundant') {
+              installing.removeEventListener('statechange', onStateChange);
+              reject(new Error('The updated test worker did not activate.'));
+            }
+          };
+          installing.addEventListener('statechange', onStateChange);
+          onStateChange();
+        });
+      }
+
       await navigator.serviceWorker.ready;
+      statusEl.textContent = 'Registered. Scope: ' + registration.scope;
+
+      await seedTestFixtures();
+      await requestWorkerCleanup(registration.active);
+      statusEl.textContent = 'Registered; isolated cleanup test completed. Scope: ' + registration.scope;
       await showCaches();
     }
 
